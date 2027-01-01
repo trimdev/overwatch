@@ -6,7 +6,7 @@ It is written entirely in [Blood](https://github.com/anomalyco/blood), without a
 
 ![The strip](docs/strip.png)
 
-| | |
+| Footprint | |
 |---|---|
 | Program size | 174 KB, plus the icon |
 | Memory | 10 MB |
