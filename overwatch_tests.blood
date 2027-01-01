@@ -1,0 +1,79 @@
+namespace overwatch
+
+const WIDE: Rect = Rect { w: 5120.0, h: 1440.0 }
+const DOCK: Rect = Rect { x: 1399.0, y: 1350.0, w: 2322.0, h: 90.0 }
+
+test "the strip lines up with the Dock on the side the user picked" {
+    let left = beside(LEFT, DOCK, WIDE, 11)
+    assert left == Rect { x: 1393.0 - 11.0 * TILE_W, y: 1350.0, w: 11.0 * TILE_W, h: 84.0 }
+    let right = beside(RIGHT, DOCK, WIDE, 11)
+    assert right.x == 3727.0 && right.x + right.w <= 5120.0 - 6.0
+}
+
+test "a strip that does not fit beside the Dock goes to the other side or above it" {
+    let screen = Rect { w: 1920.0, h: 1080.0 }
+    let tight = Rect { x: 39.0, y: 1004.0, w: 1841.0, h: 76.0 }
+    let above = beside(LEFT, tight, screen, 11)
+    assert above.y + above.h < tight.y && above.x >= 0.0 && above.x + above.w <= 1920.0
+    let pushed = Rect { x: 20.0, y: 1004.0, w: 1200.0, h: 76.0 }
+    assert beside(LEFT, pushed, screen, 11).x == 1226.0
+}
+
+test "a Dock at the side, or none at all, leaves the bottom edge free" {
+    let screen = Rect { x: 1920.0, w: 1920.0, h: 1080.0 }
+    let side = beside(LEFT, Rect { x: 1920.0, y: 100.0, w: 80.0, h: 800.0 }, screen, 11)
+    assert side.x == 2006.0 && side.y == 990.0 && side.h == PLATE_H
+    let none = beside(LEFT, Rect {}, Rect { w: 1920.0, h: 1080.0 }, 11)
+    assert none.x == 6.0 && none.y + none.h == 1074.0
+}
+
+test "CPU usage comes from the change of the counters, also when they wrap" {
+    let (user, system, cores) = usage([100, 50, 800, 0, 4294967290, 0, 0, 0], [130, 70, 850, 0, 44, 0, 50, 0])
+    assert user == 40.0 && system == 10.0
+    assert cores.len() == 2 && cores[0] == 50.0 && cores[1] == 50.0
+    let (idle, _, started) = usage([], [1, 2, 3, 4])
+    assert idle == 0.0 && started.len() == 1
+}
+
+priv fn message(name: str, down: u64, up: u64) -> Vec<u8> {
+    let m = Vec.filled<u8>(180, 0)
+    m[0] = 180
+    m[3] = 18
+    for i in 0..8 { m[96 + i] = (down >> (i * 8).to_u32()).to_u8(); m[104 + i] = (up >> (i * 8).to_u32()).to_u8() }
+    for i in 0..name.len() { m[168 + i] = name.byte(i) }
+    m
+}
+
+test "network traffic counts en interfaces once and stops at a cut message" {
+    let list: Vec<u8> = []
+    for part in [message("en0", 5_000_000_000, 7), message("utun4", 900, 900), message("en1", 1, 2)] {
+        for b in part { list.push(b) }
+    }
+    assert traffic(list) == Pair { a: 5_000_000_001, b: 9 }
+    assert traffic(list.view_of()[0..200]) == Pair { a: 5_000_000_000, b: 7 }
+    assert traffic([0, 0, 0, 0, 0]) == Pair {}
+    assert rate(100, 50, 2.0) == 0.0 && rate(50, 100, 2.0) == 25.0
+}
+
+test "numbers are short" {
+    assert size(0.0, 1000.0) == ("0", "B") && size(1234.0, 1000.0) == ("1.2", "KB")
+    assert size(999.9, 1000.0) == ("1.0", "KB") && size(17179869184.0, 1024.0) == ("16.0", "GB")
+    assert size(245107195904.0, 1000.0) == ("245", "GB")
+    assert age(59) == "0m" && age(7300) == "2h" && age(246660) == "2d"
+    assert smc_key("PSTR") == 0x50535452
+}
+
+test "vessels fill to their own scale and the history stays short" {
+    let t = Tile { label: "Disk", value: "", least: 100.0 }
+    assert levels(t, [50.0, 25.0]) == [0.5, 0.25] && levels(t, [400.0, 100.0]) == [1.0, 0.25]
+    let h = History {}
+    for _ in 0..SPAN + 9 { h.add([t.clone()]) }
+    assert h.rows.len() == 1 && h.rows[0].len() == SPAN
+    assert fitting(1342.0, 11) == 11 && fitting(330.0, 11) == 3 && fitting(20.0, 11) == 1
+}
+
+test "a Mac without battery, fan or sensors has no tiles for them" {
+    let bare = tiles(Vitals {})
+    for t in bare { assert t.label != "Battery" && t.label != "Temperature" && t.label != "Power" }
+    assert tiles(Vitals { battery: .Some(80.0), cpu_temp: 50.0, watts: 9.0 }).len() == bare.len() + 3
+}

@@ -1,0 +1,33 @@
+/// A strip of system vitals that sits beside the Dock.
+Package {
+    name: "overwatch"
+    version: "0.1.0"
+    entry: "overwatch.main"
+    toolchain: "0.0.25"
+    ffi: Ffi {
+        symbols: [
+            // Kernel, processes and sensors.
+            "mach_host_self", "task_self_trap", "mach_timebase_info", "host_processor_info", "vm_deallocate",
+            "host_statistics64", "processor_set_default", "processor_set_statistics", "sysctl", "sysctlbyname",
+            "getloadavg", "statfs", "proc_listallpids", "proc_pidinfo", "proc_name", "IO*", "CF*",
+            // Drawing and the Dock.
+            "CG*", "CT*", "CoreDockGetRect", "objc_getClass", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            // Selectors.
+            "sharedApplication", "setActivationPolicy:", "setAppearance:", "appearanceNamed:", "finishLaunching",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "dateWithTimeIntervalSinceNow:", "type",
+            "modifierFlags", "locationInWindow", "window", "performWindowDragWithEvent:", "alloc", "new", "init",
+            "initWithContentRect:styleMask:backing:defer:", "setLevel:", "setCollectionBehavior:", "setOpaque:",
+            "setBackgroundColor:", "clearColor", "setHasShadow:", "setHidesOnDeactivate:", "contentView",
+            "orderFrontRegardless", "setFrame:display:", "frame", "screen", "occlusionState", "backingScaleFactor",
+            "setLayer:", "setWantsLayer:", "setContents:", "setContentsScale:", "setDisableActions:",
+            "setAccessibilityElement:", "setAccessibilityRole:", "setAccessibilityLabel:", "addItem:", "separatorItem",
+            "initWithTitle:action:keyEquivalent:", "sel_registerName", "setTarget:", "setTag:", "tag", "setState:",
+            "popUpMenuPositioningItem:atLocation:inView:", "count", "lastObject", "removeAllObjects",
+            "standardUserDefaults", "integerForKey:", "setInteger:forKey:", "mainAppService", "status",
+            "registerAndReturnError:", "unregisterAndReturnError:", "openSystemSettingsLoginItems",
+            "systemFontOfSize:weight:", "fontDescriptor", "fontDescriptorWithDesign:", "fontWithDescriptor:size:",
+            "setObject:forKey:", "numberWithBool:",
+        ]
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "IOKit", "ServiceManagement"] }
+    }
+}

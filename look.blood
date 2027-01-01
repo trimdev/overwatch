@@ -1,0 +1,320 @@
+/// Draws the strip: one glass vessel for each vital, filled with blood to the level it had over
+/// the last minutes. Calm vitals are venous burgundy, busy ones arterial red.
+namespace overwatch
+
+@derive(Copy, Eq) @repr(C) pub struct Point { pub x: f64, pub y: f64 }
+/// A `CGRect`. Four doubles cross the C boundary the same way as its two nested pairs.
+@derive(Copy, Eq) @repr(C) pub struct Rect { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+pub extern service Cg {
+    fn space(name: Ref) -> Ref = "CGColorSpaceCreateWithName"
+    fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: Ref, info: u32) -> Ref = "CGBitmapContextCreate"
+    fn image(c: Ref) -> Ref = "CGBitmapContextCreateImage"
+    fn clear(c: Ref, move r: Rect) = "CGContextClearRect"
+    fn scale(c: Ref, x: f64, y: f64) = "CGContextScaleCTM"
+    fn save(c: Ref) = "CGContextSaveGState"
+    fn restore(c: Ref) = "CGContextRestoreGState"
+    fn fill_color(c: Ref, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn stroke_color(c: Ref, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"
+    fn line_width(c: Ref, w: f64) = "CGContextSetLineWidth"
+    fn rounded(move r: Rect, rx: f64, ry: f64, transform: u64) -> Ref = "CGPathCreateWithRoundedRect"
+    fn add(c: Ref, path: Ref) = "CGContextAddPath"
+    fn begin(c: Ref) = "CGContextBeginPath"
+    fn start(c: Ref, x: f64, y: f64) = "CGContextMoveToPoint"
+    fn line(c: Ref, x: f64, y: f64) = "CGContextAddLineToPoint"
+    fn curve(c: Ref, cx: f64, cy: f64, x: f64, y: f64) = "CGContextAddQuadCurveToPoint"
+    fn clip(c: Ref) = "CGContextClip"
+    fn fill(c: Ref) = "CGContextFillPath"
+    fn stroke(c: Ref) = "CGContextStrokePath"
+    fn gradient(space: Ref, @ptr colors: [f64], @ptr stops: [f64], n: u64) -> Ref = "CGGradientCreateWithColorComponents"
+    fn pour(c: Ref, g: Ref, move from: Point, move to: Point, options: u32) = "CGContextDrawLinearGradient"
+    fn text_at(c: Ref, x: f64, y: f64) = "CGContextSetTextPosition"
+    fn attributed(alloc: u64, text: Ref, face: Ref) -> Ref = "CFAttributedStringCreate"
+    fn shape(text: Ref) -> Ref = "CTLineCreateWithAttributedString"
+    fn shorten(line: Ref, w: f64, how: u32, token: Ref) -> Option<Ref> = "CTLineCreateTruncatedLine"
+    fn width(line: Ref, ascent: u64, descent: u64, leading: u64) -> f64 = "CTLineGetTypographicBounds"
+    fn text(line: Ref, c: Ref) = "CTLineDraw"
+}
+
+const PLATE: u32 = 0x0b0809
+const GLASS: u32 = 0x1a1416
+const BONE: u32 = 0xf4eae4
+/// Samples kept for each vessel.
+const SPAN: u64 = 60
+/// The size of a vessel and the space around it, in points at full height.
+pub const PLATE_H: f64 = 84.0
+pub const TILE_W: f64 = 122.0
+pub const TILE_MIN: f64 = 100.0
+const PAD: f64 = 6.0
+
+/// Text attributes, one object for each face.
+@derive(Copy) pub struct Faces { pub small: Ref, pub big: Ref }
+
+pub struct Tile {
+    pub label: str
+    pub value: str
+    pub unit: str = ""
+    pub note: str = ""
+    /// What the vessel holds, and how much fills it. 0 fits the vessel to its own peak, but never
+    /// to less than `least`, so an idle disk does not look busy.
+    pub amount: f64 = 0.0
+    pub full: f64 = 0.0
+    pub least: f64 = 1.0
+    pub alarm: bool = false
+    /// Draws one thin vial for each of these instead of the history.
+    pub vials: Vec<f64> = []
+}
+
+/// The vitals in the order in which they matter. A narrow strip shows only the first ones.
+pub fn tiles(v: Vitals) -> Vec<Tile> {
+    let (memory, memory_unit) = size(v.memory.to_f64(), 1024.0)
+    let (free, free_unit) = size(v.free.to_f64(), 1000.0)
+    let (net, net_unit) = size(v.down + v.up, 1000.0)
+    let (disk, disk_unit) = size(v.read + v.write, 1000.0)
+    let busy = v.user + v.system
+    let out: Vec<Tile> = [
+        Tile { label: "CPU", value: whole(busy), unit: "%", note: "user ${whole(v.user)} · system ${whole(v.system)}", amount: busy, full: 100.0 }
+        Tile { label: "GPU", value: whole(v.gpu), unit: "%", note: "${both(v.gpu_memory.to_f64(), 1024.0)} in use", amount: v.gpu, full: 100.0 }
+        Tile {
+            label: "Memory", value: memory, unit: memory_unit, note: "${both(v.swap.to_f64(), 1024.0)} swapped"
+            amount: v.memory.to_f64(), full: v.memory_total.to_f64(), alarm: v.pressure > 1
+        }
+        Tile { label: "Cores", value: "", vials: v.cores.clone() }
+    ]
+    if v.battery is .Some(b) { out.push(Tile { label: "Battery", value: whole(b), unit: "%", amount: b, full: 100.0, alarm: b < 15.0 }) }
+    if v.cpu_temp > 0.0 {
+        let fan = if v.fan is .Some(f) { " · fan ${whole(f)}" } else { "" }
+        out.push(Tile { label: "Temperature", value: whole(v.cpu_temp), unit: "°C", note: "GPU ${whole(v.gpu_temp)}°$fan", amount: v.cpu_temp, full: 110.0, alarm: v.cpu_temp > 98.0 })
+    }
+    if v.watts > 0.0 { out.push(Tile { label: "Power", value: tenth(v.watts), unit: "W", note: "whole Mac", amount: v.watts, least: 30.0 }) }
+    out.push(Tile { label: "Network", value: net, unit: "$net_unit/s", note: "↓ ${both(v.down, 1000.0)}  ↑ ${both(v.up, 1000.0)}", amount: v.down + v.up, least: 1.0e6 })
+    out.push(Tile { label: "Disk", value: disk, unit: "$disk_unit/s", note: "R ${both(v.read, 1000.0)}  W ${both(v.write, 1000.0)}", amount: v.read + v.write, least: 5.0e7 })
+    out.push(Tile {
+        label: "Free space", value: free, unit: free_unit, note: "of ${both(v.disk.to_f64(), 1000.0)}"
+        amount: v.disk.saturating_sub(v.free).to_f64(), full: std.num.max(v.disk, 1).to_f64(), alarm: v.free * 20 < v.disk
+    })
+    out.push(Tile { label: "Load", value: tenth(v.load), note: "${v.tasks} tasks · up ${age(v.uptime)}", amount: v.load, full: std.num.max(v.cores.len(), 1).to_f64() })
+    out.push(Tile { label: "Top process", value: whole(v.top), unit: "%", note: if v.top_name == "" { "nothing busy" } else { v.top_name.clone() }, amount: v.top, least: 100.0 })
+    out
+}
+
+pub fn whole(x: f64) -> str { "${(std.num.max(x, 0.0) + 0.5).to_u64()}" }
+
+pub fn tenth(x: f64) -> str {
+    let n = (std.num.max(x, 0.0) * 10.0 + 0.5).to_u64()
+    "${n / 10}.${n % 10}"
+}
+
+/// A short number and its unit. Three digits are enough at a glance.
+pub fn size(bytes: f64, base: f64) -> (str, str) {
+    let (x, step) = (bytes, 0u64)
+    while x >= 999.5 && step < 4 { x = x / base; step += 1 }
+    let unit = match step { 0 => "B", 1 => "KB", 2 => "MB", 3 => "GB", _ => "TB" }
+    (if step > 0 && x < 99.95 { tenth(x) } else { whole(x) }, unit)
+}
+
+priv fn both(bytes: f64, base: f64) -> str {
+    let (x, step) = (bytes, 0u64)
+    while x >= 999.5 && step < 4 { x = x / base; step += 1 }
+    "${if step > 2 && x < 99.95 { tenth(x) } else { whole(x) }} ${match step { 0 => "B", 1 => "KB", 2 => "MB", 3 => "GB", _ => "TB" }}"
+}
+
+pub fn age(secs: u64) -> str {
+    if secs >= 86400 { "${secs / 86400}d" } else if secs >= 3600 { "${secs / 3600}h" } else { "${secs / 60}m" }
+}
+
+/// The last `SPAN` amounts of each tile, oldest first.
+pub struct History { pub rows: Vec<Vec<f64>> = [] }
+
+pub fn History.add(mut h: History, tiles: Vec<Tile>) {
+    // A tile can appear later, for example when a battery answers. Start over then.
+    if h.rows.len() != tiles.len() { h.rows = [[] for _ in 0..tiles.len()] }
+    for i in 0..tiles.len() {
+        if h.rows[i].len() == SPAN { let _ = h.rows[i].remove(0) ?? 0.0 }
+        h.rows[i].push(tiles[i].amount)
+    }
+}
+
+/// How high the blood stands, from 0 to 1, at every sample.
+pub fn levels(t: Tile, row: Vec<f64>) -> Vec<f64> {
+    let full = t.full
+    if full <= 0.0 {
+        full = t.least
+        for x in row { full = std.num.max(full, x) }
+    }
+    [std.num.clamp(x / full, 0.0, 1.0) for x in row]
+}
+
+/// How arterial the blood looks. It stays dark at everyday levels, so that red means busy.
+pub fn heat(alarm: bool, level: f64) -> f64 { if alarm { 1.0 } else { level * level * level } }
+
+/// Draws the strip into `c`, whose origin is at the bottom left. `w` and `h` are in points.
+pub fn paint(c: Ref, space: Ref, faces: Faces, list: Vec<Tile>, past: History, w: f64, h: f64) needs { Cg, Cf } {
+    // A small Dock makes a small strip, but text must stay readable.
+    let k = std.num.clamp(h / PLATE_H, 0.72, 1.3)
+    let (vw, vh) = (w / k, h / k)
+    Cg.clear(c, Rect { w, h })
+    Cg.save(c)
+    Cg.scale(c, k, k)
+    shape(c, Rect { w: vw, h: vh }, 24.0)
+    color(c, PLATE, 0.9)
+    Cg.fill(c)
+    shape(c, Rect { x: 0.5, y: 0.5, w: vw - 1.0, h: vh - 1.0 }, 23.5)
+    edge(c, BONE, 0.13)
+    let n = fitting(vw, list.len())
+    let each = (vw - PAD) / n.to_f64()
+    for i in 0..n {
+        vessel(c, space, faces, list[i], past.rows[i], Rect { x: PAD + each * i.to_f64(), y: PAD, w: each - PAD, h: vh - PAD * 2.0 })
+    }
+    Cg.restore(c)
+}
+
+/// How many tiles fit side by side.
+pub fn fitting(w: f64, count: u64) -> u64 { std.num.clamp(((w - PAD) / TILE_MIN).to_u64(), 1, count) }
+
+priv fn vessel(c: Ref, space: Ref, faces: Faces, t: Tile, row: Vec<f64>, r: Rect) needs { Cg, Cf } {
+    Cg.save(c)
+    shape(c, r, 18.0)
+    Cg.clip(c)
+    color(c, GLASS, 1.0)
+    shape(c, r, 18.0)
+    Cg.fill(c)
+    if t.vials.is_empty() { blood(c, space, t, levels(t, row), r) } else { vials(c, space, t.vials, r) }
+    // Light from above on the glass.
+    let shine = Cg.gradient(space, [1.0, 1.0, 1.0, 0.1, 1.0, 1.0, 1.0, 0.0], [0.0, 1.0], 2)
+    Cg.pour(c, shine, Point { x: r.x, y: r.y + r.h }, Point { x: r.x, y: r.y + r.h * 0.55 }, 0)
+    Cf.release(shine)
+    let (left, room) = (r.x + 11.0, r.w - 20.0)
+    let _ = write(c, faces.small, t.label, left, r.y + r.h - 16.0, room, 0.8)
+    let end = write(c, faces.big, t.value, left, r.y + r.h * 0.5 - 11.0, room, 1.0)
+    let _ = write(c, faces.small, t.unit, left + end + 3.0, r.y + r.h * 0.5 - 11.0, room - end, 0.85)
+    if r.h > 58.0 { let _ = write(c, faces.small, t.note, left, r.y + 9.0, room, 0.85) }
+    shape(c, Rect { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1.0, h: r.h - 1.0 }, 17.5)
+    edge(c, BONE, 0.09)
+    Cg.restore(c)
+}
+
+/// Fills `r` with blood whose surface follows `levels`. New samples enter on the right.
+priv fn blood(c: Ref, space: Ref, t: Tile, levels: Vec<f64>, r: Rect) needs { Cg, Cf } {
+    if levels.is_empty() { return }
+    let warm = heat(t.alarm, levels[levels.len() - 1])
+    let peak = 0.0f64
+    for x in levels { peak = std.num.max(peak, x) }
+    Cg.save(c)
+    surface(c, levels, r)
+    Cg.line(c, r.x + r.w + 2.0, r.y - 2.0)
+    Cg.line(c, r.x + r.w - r.w * (levels.len() - 1).to_f64() / (SPAN - 1).to_f64(), r.y - 2.0)
+    Cg.clip(c)
+    pour(c, space, warm, r.y + peak * r.h, r)
+    Cg.restore(c)
+    surface(c, levels, r)
+    Cg.line_width(c, 1.5)
+    let (red, green, blue) = mix(0xb8405a, 0xff7a6e, warm)
+    Cg.stroke_color(c, red, green, blue, 0.95)
+    Cg.stroke(c)
+}
+
+/// The path along the top of the blood, rounded between the samples like a liquid. It starts at
+/// the first sample, so a new strip fills from the right.
+priv fn surface(c: Ref, levels: Vec<f64>, r: Rect) needs { Cg } {
+    let n = levels.len()
+    let step = r.w / (SPAN - 1).to_f64()
+    let x = r.x + r.w - step * (n - 1).to_f64()
+    let y = r.y + levels[0] * r.h
+    Cg.begin(c)
+    Cg.start(c, x, y)
+    for i in 1..n {
+        let (x2, y2) = (x + step, r.y + levels[i] * r.h)
+        Cg.curve(c, x, y, (x + x2) * 0.5, (y + y2) * 0.5)
+        x = x2
+        y = y2
+    }
+    Cg.line(c, r.x + r.w + 2.0, y)
+}
+
+/// Pours blood into the current clip, from `top` down. `warm` turns it from venous to arterial.
+priv fn pour(c: Ref, space: Ref, warm: f64, top: f64, r: Rect) needs { Cg, Cf } {
+    let (r1, g1, b1) = mix(0x7c1f36, 0xe8182f, warm)
+    let (r2, g2, b2) = mix(0x35070f, 0x6a0612, warm)
+    let g = Cg.gradient(space, [r1, g1, b1, 1.0, r2, g2, b2, 1.0], [0.0, 1.0], 2)
+    // Before and after the two ends, the end colors go on.
+    Cg.pour(c, g, Point { x: r.x, y: std.num.max(top, r.y + 8.0) }, Point { x: r.x, y: r.y }, 3)
+    Cf.release(g)
+}
+
+/// One thin vial for each core.
+priv fn vials(c: Ref, space: Ref, cores: Vec<f64>, r: Rect) needs { Cg, Cf } {
+    let n = cores.len().to_f64()
+    let each = (r.w - 20.0) / n
+    for i in 0..cores.len() {
+        let vial = Rect { x: r.x + 10.0 + each * i.to_f64(), y: r.y + 9.0, w: each * 0.72, h: r.h - 32.0 }
+        let level = std.num.clamp(cores[i] / 100.0, 0.0, 1.0)
+        Cg.save(c)
+        shape(c, vial, vial.w * 0.5)
+        Cg.clip(c)
+        color(c, BONE, 0.1)
+        shape(c, vial, vial.w * 0.5)
+        Cg.fill(c)
+        shape(c, Rect { h: vial.h * level, ..vial }, 0.0)
+        Cg.clip(c)
+        pour(c, space, heat(false, level), vial.y + vial.h * level, vial)
+        Cg.restore(c)
+    }
+}
+
+/// Writes one line, shortened to `room` points, and returns its width.
+priv fn write(c: Ref, face: Ref, s: str, x: f64, y: f64, room: f64, alpha: f64) -> f64 needs { Cg, Cf } {
+    if s == "" || room <= 0.0 { return 0.0 }
+    let line = typeset(face, s)
+    if Cg.width(line, 0, 0, 0) > room {
+        let dots = typeset(face, "…")
+        if Cg.shorten(line, room, 1, dots) is .Some(short) { Cf.release(line); line = short }
+        Cf.release(dots)
+    }
+    color(c, BONE, alpha)
+    Cg.text_at(c, x, y)
+    Cg.text(line, c)
+    let w = Cg.width(line, 0, 0, 0)
+    Cf.release(line)
+    w
+}
+
+priv fn typeset(face: Ref, s: str) -> Ref needs { Cg, Cf } {
+    let text = cfstr(s)
+    let styled = Cg.attributed(0, text, face)
+    let line = Cg.shape(styled)
+    Cf.release(styled)
+    Cf.release(text)
+    line
+}
+
+priv fn shape(c: Ref, r: Rect, radius: f64) needs { Cg, Cf } {
+    // Core Graphics stops the program when the radius is more than half a side.
+    let most = std.num.max(std.num.min(r.w, r.h) * 0.5, 0.0)
+    let path = Cg.rounded(r, std.num.min(radius, most), std.num.min(radius, most), 0)
+    Cg.begin(c)
+    Cg.add(c, path)
+    Cf.release(path)
+}
+
+priv fn edge(c: Ref, rgb: u32, alpha: f64) needs { Cg } {
+    let (r, g, b) = mix(rgb, rgb, 0.0)
+    Cg.line_width(c, 1.0)
+    Cg.stroke_color(c, r, g, b, alpha)
+    Cg.stroke(c)
+}
+
+priv fn color(c: Ref, rgb: u32, alpha: f64) needs { Cg } {
+    let (r, g, b) = mix(rgb, rgb, 0.0)
+    Cg.fill_color(c, r, g, b, alpha)
+}
+
+/// The color `t` of the way from `a` to `b`, as three parts from 0 to 1.
+pub fn mix(a: u32, b: u32, t: f64) -> (f64, f64, f64) {
+    (part(a, b, 16, t), part(a, b, 8, t), part(a, b, 0, t))
+}
+
+priv fn part(a: u32, b: u32, shift: u32, t: f64) -> f64 {
+    let (x, y) = (((a >> shift) & 255).to_f64(), ((b >> shift) & 255).to_f64())
+    (x + (y - x) * t) / 255.0
+}

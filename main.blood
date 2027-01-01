@@ -1,0 +1,334 @@
+/// Overwatch shows the vital signs of this Mac in a strip beside the Dock.
+namespace overwatch
+
+/// Plain messages to AppKit. There is no Objective-C class of our own: the loop in `main` takes
+/// the events itself.
+pub extern service Ns {
+    fn class(name: std.ffi.CStr) -> Ref = "objc_getClass"
+    fn selector(name: std.ffi.CStr) -> Ref = "sel_registerName"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    @objc("alloc") fn alloc(class: Ref) -> Ref
+    @objc("init") fn init(o: Ref) -> Ref
+    @objc("new") fn new(class: Ref) -> Ref
+
+    @objc("sharedApplication") fn app(class: Ref) -> Ref
+    @objc("setActivationPolicy:") fn policy(app: Ref, kind: i64) -> u8
+    @objc("appearanceNamed:") fn appearance(class: Ref, name: Ref) -> Ref
+    @objc("setAppearance:") fn set_appearance(app: Ref, a: Ref)
+    @objc("finishLaunching") fn launch(app: Ref)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn event(app: Ref, mask: u64, until: Ref, mode: Ref, take: u8) -> Option<Ref>
+    @objc("sendEvent:") fn send(app: Ref, event: Ref)
+    @objc("dateWithTimeIntervalSinceNow:") fn soon(class: Ref, secs: f64) -> Ref
+    @objc("type") fn kind(event: Ref) -> u64
+    @objc("modifierFlags") fn modifiers(event: Ref) -> u64
+    @objc("locationInWindow") fn location(event: Ref) -> Point
+    @objc("window") fn event_window(event: Ref) -> Option<Ref>
+
+    @objc("initWithContentRect:styleMask:backing:defer:") fn open(w: Ref, move r: Rect, style: u64, backing: u64, late: u8) -> Ref
+    @objc("setLevel:") fn set_level(w: Ref, level: i64)
+    @objc("setCollectionBehavior:") fn set_spaces(w: Ref, flags: u64)
+    @objc("setOpaque:") fn set_opaque(w: Ref, on: u8)
+    @objc("clearColor") fn clear_color(class: Ref) -> Ref
+    @objc("setBackgroundColor:") fn set_background(w: Ref, color: Ref)
+    @objc("setHasShadow:") fn set_shadow(w: Ref, on: u8)
+    @objc("setHidesOnDeactivate:") fn set_hides(w: Ref, on: u8)
+    @objc("orderFrontRegardless") fn show(w: Ref)
+    @objc("setFrame:display:") fn set_frame(w: Ref, move r: Rect, display: u8)
+    @objc("frame") fn frame(w: Ref) -> Rect
+    @objc("screen") fn screen(w: Ref) -> Option<Ref>
+    @objc("occlusionState") fn occlusion(w: Ref) -> u64
+    @objc("backingScaleFactor") fn scale(w: Ref) -> f64
+    @objc("performWindowDragWithEvent:") fn drag(w: Ref, event: Ref)
+    @objc("contentView") fn view(w: Ref) -> Ref
+    @objc("setLayer:") fn set_layer(v: Ref, layer: Ref)
+    @objc("setWantsLayer:") fn set_layered(v: Ref, on: u8)
+    @objc("setContents:") fn set_contents(layer: Ref, image: Ref)
+    @objc("setContentsScale:") fn set_scale(layer: Ref, scale: f64)
+    @objc("setDisableActions:") fn still(class: Ref, on: u8)
+    @objc("setAccessibilityElement:") fn set_spoken(v: Ref, on: u8)
+    @objc("setAccessibilityRole:") fn set_role(v: Ref, role: Ref)
+    @objc("setAccessibilityLabel:") fn set_spoken_text(v: Ref, text: Ref)
+
+    @objc("initWithTitle:action:keyEquivalent:") fn item(i: Ref, title: Ref, action: Ref, key: Ref) -> Ref
+    @objc("separatorItem") fn separator(class: Ref) -> Ref
+    @objc("setTarget:") fn set_target(i: Ref, target: Ref)
+    @objc("setTag:") fn set_tag(i: Ref, tag: i64)
+    @objc("tag") fn tag(i: Ref) -> i64
+    @objc("setState:") fn set_state(i: Ref, on: i64)
+    @objc("addItem:") fn add(menu: Ref, item: Ref)
+    @objc("popUpMenuPositioningItem:atLocation:inView:") fn pop_up(menu: Ref, item: Option<Ref>, move at: Point, view: Ref) -> u8
+    @objc("lastObject") fn last(array: Ref) -> Option<Ref>
+    @objc("removeAllObjects") fn empty(array: Ref)
+
+    @objc("standardUserDefaults") fn defaults(class: Ref) -> Ref
+    @objc("integerForKey:") fn load(d: Ref, key: Ref) -> i64
+    @objc("setInteger:forKey:") fn store(d: Ref, value: i64, key: Ref)
+    @objc("mainAppService") fn login(class: Ref) -> Ref
+    @objc("status") fn login_status(s: Ref) -> i64
+    @objc("registerAndReturnError:") fn login_on(s: Ref, error: u64) -> u8
+    @objc("unregisterAndReturnError:") fn login_off(s: Ref, error: u64) -> u8
+    @objc("openSystemSettingsLoginItems") fn login_settings(class: Ref)
+
+    @objc("systemFontOfSize:weight:") fn font(class: Ref, size: f64, weight: f64) -> Ref
+    @objc("fontDescriptor") fn descriptor(font: Ref) -> Ref
+    @objc("fontDescriptorWithDesign:") fn design(d: Ref, name: Ref) -> Option<Ref>
+    @objc("fontWithDescriptor:size:") fn font_from(class: Ref, d: Ref, size: f64) -> Ref
+    @objc("numberWithBool:") fn yes(class: Ref, on: u8) -> Ref
+    @objc("setObject:forKey:") fn put(dict: Ref, value: Ref, key: Ref)
+}
+
+/// The Dock, and the screen it is on. Their origin is the top left of the main screen.
+pub extern service Screen {
+    fn dock(mut out: Rect) = "CoreDockGetRect"
+    fn main() -> u32 = "CGMainDisplayID"
+    fn bounds(display: u32) -> Rect = "CGDisplayBounds"
+    fn at(move p: Point, most: u32, mut display: u32, mut found: u32) -> i32 = "CGGetDisplaysWithPoint"
+}
+
+const LEFT: i64 = 0
+const RIGHT: i64 = 1
+const FLOAT: i64 = 2
+const LOGIN: i64 = 3
+const QUIT: i64 = 4
+/// Seconds between two samples.
+const EVERY: f64 = 2.0
+/// The Dock keeps this distance from the edge of the screen.
+const GAP: f64 = 6.0
+
+struct App {
+    app: Ref
+    win: Ref
+    layer: Ref
+    defaults: Ref
+    /// Menu items land here when they are chosen.
+    chosen: Ref
+    space: Ref
+    faces: Faces
+    sense: Sense
+    past: History = History {}
+    place: i64 = 0
+    dock: Rect = Rect {}
+    frame: Rect = Rect {}
+    canvas: Option<Ref> = .None
+    scale: f64 = 0.0
+    /// When the next sample is due.
+    due: u64 = 0
+}
+
+/// Where the strip goes, measured from the top left like `dock` and `screen`: on the wanted side
+/// of the Dock, else on the other side, else above it.
+pub fn beside(place: i64, dock: Rect, screen: Rect, count: u64) -> Rect {
+    let flat = dock.w > dock.h
+    let h = if flat { dock.h } else { PLATE_H + GAP }
+    let (left, right) = (dock.x - screen.x - GAP * 2.0, screen.x + screen.w - dock.x - dock.w - GAP * 2.0)
+    let on_left = if place == LEFT { left >= TILE_MIN || left >= right } else { right < TILE_MIN && left > right }
+    let most = TILE_W * count.to_f64()
+    let y = screen.y + screen.h - h
+    let room = if on_left { left } else { right }
+    if room < TILE_MIN {
+        let w = std.num.min(most, screen.w - GAP * 2.0)
+        return Rect { x: screen.x + (screen.w - w) * 0.5, y: y - h, w, h: h - GAP }
+    }
+    let w = std.num.min(room, most)
+    Rect { x: if on_left { dock.x - GAP - w } else { dock.x + dock.w + GAP }, y, w, h: h - GAP }
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe, Mach, Cf, Io, Cg, Ns, Screen } {
+        let pool = Ns.pool()
+        let a = start()
+        Ns.drain(pool)
+        while true {
+            let pool = Ns.pool()
+            defer Ns.drain(pool)
+            let now = std.perf.now_ns()
+            if now >= a.due {
+                a.tick()
+                a.due = now + (EVERY * 1.0e9).to_u64()
+            }
+            let wait = a.due.saturating_sub(std.perf.now_ns()).to_f64() / 1.0e9
+            let mode = cfstr("kCFRunLoopDefaultMode")
+            defer Cf.release(mode)
+            if Ns.event(a.app, std.u64.MAX, Ns.soon(Ns.class(c"NSDate"), wait), mode, 1) is .Some(e) {
+                if a.take(e) { break }
+            }
+        }
+        0
+    }
+}
+
+fn start() -> App needs { Mach, Io, Cf, Cg, Ns, std.Unsafe } {
+    let app = Ns.app(Ns.class(c"NSApplication"))
+    let _ = Ns.policy(app, 1)
+    Ns.set_appearance(app, Ns.appearance(Ns.class(c"NSAppearance"), cfstr("NSAppearanceNameDarkAqua")))
+    Ns.launch(app)
+    // A borderless panel that never takes the keyboard from the app in front.
+    let win = Ns.open(Ns.alloc(Ns.class(c"NSPanel")), Rect { w: 10.0, h: 10.0 }, 128, 2, 0)
+    Ns.set_level(win, 3)
+    // On every space, still in Mission Control, out of the window cycle and off full-screen apps.
+    Ns.set_spaces(win, 1 | 16 | 64 | 512)
+    Ns.set_opaque(win, 0)
+    Ns.set_background(win, Ns.clear_color(Ns.class(c"NSColor")))
+    Ns.set_shadow(win, 0)
+    Ns.set_hides(win, 0)
+    let layer = Ns.new(Ns.class(c"CALayer"))
+    let view = Ns.view(win)
+    Ns.set_layer(view, layer)
+    Ns.set_layered(view, 1)
+    Ns.set_spoken(view, 1)
+    Ns.set_role(view, cfstr("AXStaticText"))
+    let defaults = Ns.defaults(Ns.class(c"NSUserDefaults"))
+    let fonts = Ns.class(c"NSFont")
+    let plain = Ns.font(fonts, 10.0, 0.23)
+    let heavy = Ns.font(fonts, 25.0, 0.0)
+    // New York, the serif of Leech. Without it, the system font.
+    let big = if Ns.design(Ns.descriptor(heavy), cfstr("NSCTFontUIFontDesignSerif")) is .Some(d) { Ns.font_from(fonts, d, 25.0) } else { heavy }
+    App {
+        app, win, layer, defaults
+        chosen: Ns.new(Ns.class(c"NSMutableArray"))
+        space: Cg.space(cfstr("kCGColorSpaceSRGB"))
+        faces: Faces { small: face(plain), big: face(big) }
+        sense: Sense.open()
+        place: std.num.clamp(Ns.load(defaults, cfstr("place")), LEFT, FLOAT)
+        due: std.perf.now_ns() + 500_000_000
+    }
+}
+
+/// Text attributes that take their color from the drawing context.
+fn face(font: Ref) -> Ref needs { Cf, Ns } {
+    let d = Ns.new(Ns.class(c"NSMutableDictionary"))
+    Ns.put(d, font, cfstr("NSFont"))
+    Ns.put(d, Ns.yes(Ns.class(c"NSNumber"), 1), cfstr("CTForegroundColorFromContext"))
+    d
+}
+
+/// Takes a sample and shows it. Does nothing while the strip is covered or the screen is asleep.
+fn App.tick(mut a: App) needs { Mach, Io, Cf, Cg, Ns, Screen, std.Unsafe } {
+    let first = a.frame.w == 0.0
+    if !first && (Ns.occlusion(a.win) & 2) == 0 { return }
+    a.sense.sample()
+    let list = tiles(a.sense.now)
+    a.past.add(list)
+    a.settle(list.len())
+    a.draw(list)
+    if first { Ns.show(a.win) }
+}
+
+/// Follows the Dock, or remembers where the user left the floating strip.
+fn App.settle(mut a: App, count: u64) needs { Cf, Ns, Screen } {
+    let (kx, ky) = (cfstr("x"), cfstr("y"))
+    defer { Cf.release(kx); Cf.release(ky) }
+    let dock = Rect {}
+    Screen.dock(mut dock)
+    let main = Screen.bounds(Screen.main())
+    if a.place == FLOAT && a.frame.w > 0.0 {
+        let now = Ns.frame(a.win)
+        if now != a.frame {
+            a.frame = now
+            Ns.store(a.defaults, now.x.to_i64(), kx)
+            Ns.store(a.defaults, now.y.to_i64(), ky)
+        }
+        return
+    }
+    if a.frame.w > 0.0 && dock == a.dock { return }
+    a.dock = dock
+    let (display, found) = (Screen.main(), 0u32)
+    let _ = Screen.at(Point { x: dock.x + dock.w * 0.5, y: dock.y + dock.h * 0.5 }, 1, mut display, mut found)
+    let at = beside(if a.place == FLOAT { LEFT } else { a.place }, dock, if found == 0 { main } else { Screen.bounds(display) }, count)
+    // AppKit measures up from the bottom of the main screen.
+    let frame = Rect { y: main.h - at.y - at.h, ..at }
+    if a.place == FLOAT {
+        frame = Rect { x: Ns.load(a.defaults, kx).to_f64(), y: Ns.load(a.defaults, ky).to_f64(), w: std.num.min(TILE_W * count.to_f64(), main.w - GAP * 2.0), h: PLATE_H }
+    }
+    Ns.set_frame(a.win, frame, 0)
+    // It never floated before, or the screen it floated on is gone.
+    if (frame.x == 0.0 && frame.y == 0.0) || Ns.screen(a.win) is .None {
+        frame = Rect { x: GAP, y: PLATE_H * 2.0, ..frame }
+        Ns.set_frame(a.win, frame, 0)
+    }
+    a.frame = frame
+    if a.canvas is .Some(old) { Cf.release(old) }
+    a.canvas = .None
+}
+
+fn App.draw(mut a: App, list: Vec<Tile>) needs { Cf, Cg, Ns } {
+    let scale = Ns.scale(a.win)
+    if a.canvas is .Some(old) { if scale != a.scale { Cf.release(old); a.canvas = .None } }
+    if a.canvas is .None {
+        let (w, h) = ((a.frame.w * scale).to_u64(), (a.frame.h * scale).to_u64())
+        let c = Cg.bitmap(0, w, h, 8, 0, a.space, 2 | 8192)
+        Cg.scale(c, scale, scale)
+        a.canvas = .Some(c)
+        a.scale = scale
+        Ns.set_scale(a.layer, scale)
+    }
+    let .Some(c) = a.canvas else { return }
+    paint(c, a.space, a.faces, list, a.past, a.frame.w, a.frame.h)
+    let image = Cg.image(c)
+    Ns.still(Ns.class(c"CATransaction"), 1)
+    Ns.set_contents(a.layer, image)
+    Cf.release(image)
+    let text = cfstr(spoken(list))
+    Ns.set_spoken_text(Ns.view(a.win), text)
+    Cf.release(text)
+}
+
+/// The whole strip for VoiceOver.
+pub fn spoken(list: Vec<Tile>) -> str {
+    let out = ""
+    for t in list { if t.value != "" { out.push("${t.label} ${t.value} ${t.unit}, ${t.note}. ") } }
+    out
+}
+
+/// Handles one event. True when the user chose to quit.
+fn App.take(mut a: App, e: Ref) -> bool needs { Cf, Ns } {
+    let kind = Ns.kind(e)
+    let ours = Ns.event_window(e) is .Some(w) && w == a.win
+    if ours && (kind == 3 || (kind == 1 && (Ns.modifiers(e) & 0x40000) != 0)) { return a.menu(Ns.location(e)) }
+    if ours && kind == 1 && a.place == FLOAT { Ns.drag(a.win, e) } else { Ns.send(a.app, e) }
+    false
+}
+
+fn App.menu(mut a: App, at: Point) -> bool needs { Cf, Ns } {
+    let login = Ns.login(Ns.class(c"SMAppService"))
+    let menu = Ns.new(Ns.class(c"NSMenu"))
+    defer Cf.release(menu)
+    a.item(menu, "Left of the Dock", LEFT, a.place == LEFT)
+    a.item(menu, "Right of the Dock", RIGHT, a.place == RIGHT)
+    a.item(menu, "Float, drag to move", FLOAT, a.place == FLOAT)
+    Ns.add(menu, Ns.separator(Ns.class(c"NSMenuItem")))
+    a.item(menu, "Start at Login", LOGIN, Ns.login_status(login) == 1)
+    a.item(menu, "Quit Overwatch", QUIT, false)
+    Ns.empty(a.chosen)
+    let _ = Ns.pop_up(menu, .None, at, Ns.view(a.win))
+    let .Some(item) = Ns.last(a.chosen) else { return false }
+    let tag = Ns.tag(item)
+    if tag == QUIT { return true }
+    if tag == LOGIN {
+        if Ns.login_status(login) == 1 { let _ = Ns.login_off(login, 0) }
+        else if Ns.login_on(login, 0) == 0 { Ns.login_settings(Ns.class(c"SMAppService")) }
+        return false
+    }
+    let key = cfstr("place")
+    Ns.store(a.defaults, tag, key)
+    Cf.release(key)
+    a.place = tag
+    // An empty frame makes the next tick, which is due now, place the strip again.
+    a.frame = Rect {}
+    a.due = 0
+    false
+}
+
+/// Adds an item that puts itself into `chosen`. An array as the target saves a class for it.
+fn App.item(a: App, menu: Ref, title: str, tag: i64, on: bool) needs { Cf, Ns } {
+    let (text, key) = (cfstr(title), cfstr(""))
+    let i = Ns.item(Ns.alloc(Ns.class(c"NSMenuItem")), text, Ns.selector(c"addObject:"), key)
+    Ns.set_target(i, a.chosen)
+    Ns.set_tag(i, tag)
+    Ns.set_state(i, if on { 1 } else { 0 })
+    Ns.add(menu, i)
+    Cf.release(i)
+    Cf.release(text)
+    Cf.release(key)
+}
