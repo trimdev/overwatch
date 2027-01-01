@@ -59,7 +59,6 @@ The strip follows the Dock when the Dock's size or the display changes. If only 
 
 - Without root, macOS shows the CPU time of your own processes only, so **Top process** never names a system process.
 - The Dock's position comes from `CoreDockGetRect`, which Apple does not document, so a macOS update could break it.
-- It has run on an M4 Mac mini only so far, so the **Battery** vessel is untested.
 - Intel Macs are not supported.
 
 ## How it works
@@ -70,8 +69,6 @@ The strip follows the Dock when the Dock's size or the display changes. If only 
 | `look.blood` | Draws the vessels with Core Graphics and Core Text |
 | `main.blood` | Owns the window, its place beside the Dock, and the menu |
 | `overwatch_tests.blood` | The tests. Run them with `blood test` |
-
-The look borrows from [Leech](https://github.com/cyriltovena/leech) and [Transfuse](https://github.com/s-kris/transfuse).
 
 ## License
 
