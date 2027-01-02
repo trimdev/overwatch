@@ -8,7 +8,7 @@ It is written entirely in [Blood](https://github.com/anomalyco/blood), without a
 
 | Footprint | |
 |---|---|
-| Program size | 174 KB, plus the icon |
+| Program size | 191 KB, plus the icon |
 | Memory | 10 MB |
 | CPU | about 0.4% of one core, with a sample every 2 seconds |
 | While covered or asleep | no sampling and no drawing |
@@ -53,7 +53,18 @@ Right-click the strip to:
 - start it at login (move the app to Applications first)
 - quit
 
-The strip follows the Dock when the Dock's size or the display changes. If only a few vessels fit, the first ones stay. If neither side has room for one, the strip sits above the Dock.
+The strip follows the Dock when the Dock's size or the display changes. If only a few vessels fit, the first ones stay. If neither side has room for one, the strip sits above the Dock, and the blue one above that.
+
+### Watch a second Mac
+
+Overwatch can show another Mac as well, in blue, on the other side of the Dock. It needs a Mac that you can reach with `ssh` and a key, without typing a password. Copy the app there and name the host as you do for `ssh`:
+
+```sh
+COPYFILE_DISABLE=1 tar --exclude '._*' -C build -cf - Overwatch.app | ssh mini 'mkdir -p Applications && tar -xf - -C Applications'
+defaults write local.overwatch host mini
+```
+
+Then start Overwatch again and allow it to find devices on your local network. It asks the other Mac for a sample over `ssh` every 2 seconds, opens no port, and asks nothing while the blue strip is covered. If the other Mac goes away, the strip says "no answer" and tries again every 10 seconds. `defaults delete local.overwatch host` turns it off.
 
 ## Limits
 
@@ -66,6 +77,7 @@ The strip follows the Dock when the Dock's size or the display changes. If only 
 | File | Job |
 |---|---|
 | `sense.blood` | Reads the sensors through Mach, sysctl, IOKit and the SMC. No root, no helper, no permission prompt |
+| `link.blood` | Asks the other Mac for its samples over `ssh`, and answers when it is the other Mac |
 | `look.blood` | Draws the vessels with Core Graphics and Core Text |
 | `main.blood` | Owns the window, its place beside the Dock, and the menu |
 | `overwatch_tests.blood` | The tests. Run them with `blood test` |

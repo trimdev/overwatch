@@ -77,3 +77,39 @@ test "a Mac without battery, fan or sensors has no tiles for them" {
     for t in bare { assert t.label != "Battery" && t.label != "Temperature" && t.label != "Power" }
     assert tiles(Vitals { battery: .Some(80.0), cpu_temp: 50.0, watts: 9.0 }).len() == bare.len() + 3
 }
+
+test "the other Mac takes the free side of the Dock and never covers this one" {
+    assert side(LEFT, 0) == LEFT && side(LEFT, 1) == RIGHT && side(RIGHT, 1) == LEFT && side(FLOAT, 1) == RIGHT
+    let (left, right) = (beside(LEFT, DOCK, WIDE, 11), beside(RIGHT, DOCK, WIDE, 11))
+    assert apart(right, left) == right
+    // Only the right side has room here, so both strips want it.
+    let (dock, screen) = (Rect { x: 20.0, y: 1004.0, w: 1200.0, h: 76.0 }, Rect { w: 1920.0, h: 1080.0 })
+    let (mine, other) = (beside(LEFT, dock, screen, 11), beside(RIGHT, dock, screen, 11))
+    assert mine == other && apart(other, mine).y + other.h < mine.y
+}
+
+test "a sample survives the wire, and anything else is refused" {
+    let v = Vitals {
+        user: 1.5, system: 2.0, cores: [3.0, 99.0], gpu: 4.0, gpu_memory: 5, memory: 6, memory_total: 17179869184, swap: 8
+        pressure: 2, cpu_temp: 10.0, gpu_temp: 11.0, fan: .Some(0.0), watts: 13.0, down: 14.0, up: 15.0, read: 16.0
+        write: 17.0, free: 18, disk: 19, load: 20.0, tasks: 21, uptime: 22, battery: .Some(23.0), top: 24.0, top_name: "naïve"
+    }
+    let raw = pack(v)
+    assert unpack(raw.view_of()) == .Some(v.clone())
+    assert unpack(pack(Vitals {}).view_of()) == .Some(Vitals {})
+    // A reading that is no number must not stop the strip on the other side.
+    assert unpack(pack(Vitals { watts: std.f64.NAN }).view_of()) == .Some(Vitals {})
+    for n in 0..raw.len() { assert unpack(raw.view_of()[0..n]) is .None }
+    assert unpack(std.bytes.of_str("Last login: today on ttys001")) is .None
+    let wild = pack(v)
+    let bytes: [u8] = wild.slice_mut(0, 24)
+    for i in 8..24 { bytes[i] = 255 }
+    assert unpack(wild.view_of()) is .None
+}
+
+test "a Mac that does not answer shows no old numbers" {
+    let list = tiles(Vitals { user: 50.0, cpu_temp: 120.0, watts: 9.0, cores: [100.0] })
+    let quiet = silent(list)
+    assert quiet.len() == list.len()
+    for t in quiet { assert t.value == "–" && t.amount == 0.0 && !t.alarm && t.vials.is_empty() }
+}

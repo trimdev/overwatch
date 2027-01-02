@@ -25,6 +25,7 @@ pub extern service Mach {
 
 pub extern service Cf {
     fn string(alloc: u64, text: [u8], encoding: u32, external: u8) -> Ref = "CFStringCreateWithBytes"
+    fn chars(s: Ref, @ptr mut out: [u8], len: i64, encoding: u32) -> u8 = "CFStringGetCString"
     fn release(r: Ref) = "CFRelease"
     fn get(dict: Ref, key: Ref) -> Option<Ref> = "CFDictionaryGetValue"
     fn number(n: Ref, kind: i64, mut out: i64) -> u8 = "CFNumberGetValue"
@@ -41,9 +42,20 @@ pub extern service Io {
     fn call(conn: u32, selector: u32, input: [u8], @ptr mut out: [u8], mut out_len: u64) -> i32 = "IOConnectCallStructMethod"
 }
 
+pub fn text(s: Ref) -> str needs { Cf } {
+    let raw = std.bytes.Bytes.zeroed(1024)
+    let out: [u8] = raw.slice_mut(0, 1024)
+    if Cf.chars(s, mut out, 1024, 0x0800_0100) == 0 { return "" }
+    let b: [u8] = raw.view_of()
+    let n = 0u64
+    while b[n] != 0 { n += 1 }
+    std.text.from_utf8_slice(b[0..n]) ?? ""
+}
+
 pub fn cfstr(s: str) -> Ref needs { Cf } { Cf.string(0, s, 0x0800_0100, 0) }
 
 /// What the strip shows. Rates are per second and sizes are in bytes.
+@derive(Eq)
 pub struct Vitals {
     pub user: f64 = 0.0
     pub system: f64 = 0.0

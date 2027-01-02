@@ -10,6 +10,10 @@ Package {
             "mach_host_self", "task_self_trap", "mach_timebase_info", "host_processor_info", "vm_deallocate",
             "host_statistics64", "processor_set_default", "processor_set_statistics", "sysctl", "sysctlbyname",
             "getloadavg", "statfs", "proc_listallpids", "proc_pidinfo", "proc_name", "IO*", "CF*",
+            // The other Mac.
+            "read", "write", "poll", "signal", "usleep", "pipe", "fileHandleWithNullDevice", "fileHandleForReading",
+            "fileHandleForWriting", "fileDescriptor", "setLaunchPath:", "setArguments:", "setStandardInput:",
+            "setStandardOutput:", "setStandardError:", "launchAndReturnError:", "terminate", "addObject:",
             // Drawing and the Dock.
             "CG*", "CT*", "CoreDockGetRect", "objc_getClass", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
             // Selectors.
@@ -23,7 +27,7 @@ Package {
             "setAccessibilityElement:", "setAccessibilityRole:", "setAccessibilityLabel:", "addItem:", "separatorItem",
             "initWithTitle:action:keyEquivalent:", "sel_registerName", "setTarget:", "setTag:", "tag", "setState:",
             "popUpMenuPositioningItem:atLocation:inView:", "count", "lastObject", "removeAllObjects",
-            "standardUserDefaults", "integerForKey:", "setInteger:forKey:", "mainAppService", "status",
+            "standardUserDefaults", "integerForKey:", "stringForKey:", "setInteger:forKey:", "mainAppService", "status",
             "registerAndReturnError:", "unregisterAndReturnError:", "openSystemSettingsLoginItems",
             "systemFontOfSize:weight:", "fontDescriptor", "fontDescriptorWithDesign:", "fontWithDescriptor:size:",
             "setObject:forKey:", "numberWithBool:",

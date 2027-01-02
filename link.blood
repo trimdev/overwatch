@@ -1,0 +1,196 @@
+/// Reads the vital signs of another Mac over SSH. This side asks, and Overwatch on the other side,
+/// started as `Overwatch -feed 1`, answers each question with one sample. No port is opened, and a
+/// strip that nobody can see asks nothing.
+namespace overwatch
+
+/// Pipes and tasks. They come from macOS because those in `std` would double the program's size.
+pub extern service Wire {
+    fn read(fd: i32, @ptr mut out: [u8], n: u64) -> i64 = "read"
+    fn write(fd: i32, @ptr bytes: [u8], n: u64) -> i64 = "write"
+    fn ready(@ptr mut fd: [i32], n: u32, wait: i32) -> i32 = "poll"
+    fn signal(number: i32, action: u64) -> u64 = "signal"
+    fn sleep(micros: u32) -> i32 = "usleep"
+
+    @objc("pipe") fn pipe(class: Ref) -> Ref
+    @objc("fileHandleWithNullDevice") fn nowhere(class: Ref) -> Ref
+    @objc("fileHandleForReading") fn reader(pipe: Ref) -> Ref
+    @objc("fileHandleForWriting") fn writer(pipe: Ref) -> Ref
+    @objc("fileDescriptor") fn fd(handle: Ref) -> i32
+    @objc("setLaunchPath:") fn set_program(task: Ref, path: Ref)
+    @objc("setArguments:") fn set_arguments(task: Ref, list: Ref)
+    @objc("setStandardInput:") fn set_in(task: Ref, pipe: Ref)
+    @objc("setStandardOutput:") fn set_out(task: Ref, pipe: Ref)
+    @objc("setStandardError:") fn set_err(task: Ref, handle: Ref)
+    @objc("launchAndReturnError:") fn launch(task: Ref, error: u64) -> u8
+    @objc("terminate") fn stop(task: Ref)
+    @objc("addObject:") fn push(array: Ref, item: Ref)
+}
+
+/// Overwatch in the Applications folder of that user, else in the shared one.
+const REMOTE: str = "d=Applications/Overwatch.app; [ -d $$d ] || d=/$$d; exec $$d/Contents/MacOS/Overwatch -feed 1"
+/// Nanoseconds between two attempts to connect.
+const RETRY: u64 = 10_000_000_000
+/// Polls without an answer until the strip says so, and until the connection is given up.
+const PATIENCE: u64 = 3
+const ENOUGH: u64 = 15
+/// Milliseconds without a question after which the other end leaves. A Mac that lost its network
+/// cannot say goodbye, and a strip that was covered for so long connects again.
+const IDLE: i32 = 600_000
+
+pub struct Link {
+    pub host: str = ""
+    /// The last answer, and whether it is a recent one.
+    pub now: Vitals = Vitals {}
+    pub live: bool = false
+    priv task: Option<Ref> = .None
+    priv question: i32 = 0
+    priv reply: i32 = 0
+    priv inbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv retry_at: u64 = 0
+    /// Polls since the question that is still open. 0 when none is.
+    priv waiting: u64 = 0
+}
+
+/// Takes the answer to the last question and asks the next one. It never waits for the other Mac.
+pub fn Link.poll(mut l: Link) needs { Cf, Ns, Wire } {
+    if l.task is .Some(t) {
+        if l.talk() { return }
+        // A task closes its pipes when it goes, and macOS collects what is left of the process.
+        Wire.stop(t)
+        Cf.release(t)
+        l.task = .None
+        l.inbox.clear()
+        l.live = false
+        l.waiting = 0
+    }
+    let now = std.perf.now_ns()
+    if now < l.retry_at { return }
+    l.retry_at = now + RETRY
+    l.dial()
+    let _ = l.talk()
+}
+
+/// Starts ssh. It uses the keys and the settings of the user and never asks for a password.
+priv fn Link.dial(mut l: Link) needs { Cf, Ns, Wire } {
+    // Writing to an ssh that is gone is an error and not the end of this program.
+    let _ = Wire.signal(13, 1)
+    let list = Ns.new(Ns.class(c"NSMutableArray"))
+    for a in ["-T", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", l.host.clone(), REMOTE] {
+        let s = cfstr(a)
+        Wire.push(list, s)
+        Cf.release(s)
+    }
+    let (task, pipes, path) = (Ns.new(Ns.class(c"NSTask")), Ns.class(c"NSPipe"), cfstr("/usr/bin/ssh"))
+    let (to, from) = (Wire.pipe(pipes), Wire.pipe(pipes))
+    Wire.set_program(task, path)
+    Wire.set_arguments(task, list)
+    Wire.set_in(task, to)
+    Wire.set_out(task, from)
+    Wire.set_err(task, Wire.nowhere(Ns.class(c"NSFileHandle")))
+    Cf.release(path)
+    Cf.release(list)
+    if Wire.launch(task, 0) == 0 { Cf.release(task); return }
+    l.question = Wire.fd(Wire.writer(to))
+    l.reply = Wire.fd(Wire.reader(from))
+    l.task = .Some(task)
+}
+
+/// False when the connection is gone or the other side talks nonsense.
+priv fn Link.talk(mut l: Link) -> bool needs { Wire } {
+    if l.task is .None { return false }
+    // A `pollfd`: the descriptor, then POLLIN as the events to wait for.
+    let watch: Vec<i32> = [l.reply, 1]
+    while Wire.ready(mut watch, 1, 0) > 0 {
+        let chunk = std.bytes.Bytes.zeroed(4096)
+        let out: [u8] = chunk.slice_mut(0, 4096)
+        let n = Wire.read(l.reply, mut out, 4096)
+        if n <= 0 { return false }
+        l.inbox.push_bytes(chunk.view_of()[0..n.to_u64()])
+        if l.inbox.len() > LONGEST { return false }
+        watch = [l.reply, 1]
+    }
+    if l.inbox.len() >= 8 {
+        let size = std.bytes.load_u32_le(l.inbox.view_of(), 4).to_u64()
+        if std.bytes.load_u32_le(l.inbox.view_of(), 0) != MAGIC || size > LONGEST { return false }
+        if l.inbox.len() >= size {
+            let .Some(v) = unpack(l.inbox.view_of()) else { return false }
+            l.now = v
+            l.live = true
+            l.waiting = 0
+            l.inbox.clear()
+        }
+    }
+    if l.waiting == 0 { if Wire.write(l.question, ['?'], 1) != 1 { return false } }
+    l.waiting += 1
+    if l.waiting > PATIENCE { l.live = false }
+    l.waiting <= ENOUGH
+}
+
+/// The other end: one sample for each question, until the asker hangs up or falls silent.
+pub fn feed() needs { Mach, Io, Cf, std.Unsafe, Wire } {
+    let s = Sense.open()
+    // Rates need some time between two samples.
+    let _ = Wire.sleep(500_000)
+    let asked = Vec.filled<u8>(64, 0)
+    while true {
+        let watch: Vec<i32> = [0, 1]
+        if Wire.ready(mut watch, 1, IDLE) <= 0 || Wire.read(0, mut asked, 64) <= 0 { return }
+        s.sample()
+        let answer = pack(s.now)
+        if Wire.write(1, answer.view_of(), answer.len()) != answer.len().to_i64() { return }
+    }
+}
+
+/// The first bytes of a sample, "OW1" and a zero. Change them when `numbers` changes.
+const MAGIC: u32 = 0x0031574f
+/// No sample is longer than this.
+const LONGEST: u64 = 65536
+/// Numbers before those of the cores.
+const FIXED: u64 = 23
+
+/// A sample as bytes: the magic, the size of it all, how many numbers there are, the numbers, and
+/// the name of the top process.
+pub fn pack(v: Vitals) -> std.bytes.Bytes {
+    let all: Vec<f64> = [
+        v.user, v.system, v.gpu, v.gpu_memory.to_f64(), v.memory.to_f64(), v.memory_total.to_f64(), v.swap.to_f64()
+        v.pressure.to_f64(), v.cpu_temp, v.gpu_temp, maybe(v.fan), v.watts, v.down, v.up, v.read, v.write
+        v.free.to_f64(), v.disk.to_f64(), v.load, v.tasks.to_f64(), v.uptime.to_f64(), maybe(v.battery), v.top
+    ]
+    for c in v.cores { all.push(c) }
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(MAGIC)
+    out.push_u32_le((16 + all.len() * 8 + v.top_name.len()).to_u32())
+    out.push_u64_le(all.len())
+    for x in all { out.push_u64_le(std.f64.to_bits(if fine(x) { x } else { 0.0 })) }
+    out.push_str(v.top_name)
+    out
+}
+
+/// The sample in `raw`. None if it is not exactly one.
+pub fn unpack(raw: [u8]) -> Option<Vitals> {
+    if raw.len() < 16 || std.bytes.load_u32_le(raw, 0) != MAGIC || std.bytes.load_u32_le(raw, 4).to_u64() != raw.len() { return .None }
+    let n = std.bytes.load_u64_le(raw, 8)
+    if n < FIXED || n > (raw.len() - 16) / 8 { return .None }
+    let all: Vec<f64> = []
+    for i in 0..n {
+        let x = std.f64.from_bits(std.bytes.load_u64_le(raw, 16 + i * 8))
+        if !fine(x) { return .None }
+        all.push(x)
+    }
+    .Some(Vitals {
+        user: all[0], system: all[1], gpu: all[2], gpu_memory: all[3].to_u64(), memory: all[4].to_u64()
+        memory_total: all[5].to_u64(), swap: all[6].to_u64(), pressure: std.num.min(all[7], 9.0).to_u32()
+        cpu_temp: all[8], gpu_temp: all[9], fan: perhaps(all[10]), watts: all[11], down: all[12], up: all[13]
+        read: all[14], write: all[15], free: all[16].to_u64(), disk: all[17].to_u64(), load: all[18]
+        tasks: std.num.min(all[19], 1.0e9).to_u32(), uptime: all[20].to_u64(), battery: perhaps(all[21]), top: all[22]
+        cores: all.slice(FIXED, n)
+        top_name: std.text.from_utf8_slice(raw[16 + n * 8..raw.len()]) ?? "?"
+    })
+}
+
+/// A number that every reading can hold. Up to here, an f64 keeps whole numbers exact.
+priv fn fine(x: f64) -> bool { x >= 0.0 && x < 9.0e15 }
+
+/// 0 means that there is no such reading, and everything else is one too high.
+priv fn maybe(x: Option<f64>) -> f64 { if x is .Some(v) { v + 1.0 } else { 0.0 } }
+priv fn perhaps(x: f64) -> Option<f64> { if x >= 1.0 { .Some(x - 1.0) } else { .None } }

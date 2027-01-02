@@ -47,6 +47,12 @@ pub const TILE_W: f64 = 122.0
 pub const TILE_MIN: f64 = 100.0
 const PAD: f64 = 6.0
 
+/// The colors of the blood, each from calm to busy: its surface, the top of its body and the depth.
+@derive(Copy) pub struct Ink { pub edge: (u32, u32), pub top: (u32, u32), pub deep: (u32, u32) }
+/// This Mac bleeds red, the other one blue.
+pub const RED: Ink = Ink { edge: (0xb8405a, 0xff7a6e), top: (0x7c1f36, 0xe8182f), deep: (0x35070f, 0x6a0612) }
+pub const BLUE: Ink = Ink { edge: (0x4a86c4, 0x74c8ff), top: (0x1d4a80, 0x1488ff), deep: (0x071a38, 0x06357e) }
+
 /// Text attributes, one object for each face.
 @derive(Copy) pub struct Faces { pub small: Ref, pub big: Ref }
 
@@ -96,6 +102,12 @@ pub fn tiles(v: Vitals) -> Vec<Tile> {
     out.push(Tile { label: "Load", value: tenth(v.load), note: "${v.tasks} tasks · up ${age(v.uptime)}", amount: v.load, full: std.num.max(v.cores.len(), 1).to_f64() })
     out.push(Tile { label: "Top process", value: whole(v.top), unit: "%", note: if v.top_name == "" { "nothing busy" } else { v.top_name.clone() }, amount: v.top, least: 100.0 })
     out
+}
+
+/// The same vessels without readings, for a Mac that does not answer. Old numbers would look like
+/// new ones. What is left of the history drains away.
+pub fn silent(list: Vec<Tile>) -> Vec<Tile> {
+    [Tile { label: t.label.clone(), value: "–", note: "no answer", full: t.full, least: t.least } for t in list]
 }
 
 pub fn whole(x: f64) -> str { "${(std.num.max(x, 0.0) + 0.5).to_u64()}" }
@@ -149,7 +161,7 @@ pub fn levels(t: Tile, row: Vec<f64>) -> Vec<f64> {
 pub fn heat(alarm: bool, level: f64) -> f64 { if alarm { 1.0 } else { level * level * level } }
 
 /// Draws the strip into `c`, whose origin is at the bottom left. `w` and `h` are in points.
-pub fn paint(c: Ref, space: Ref, faces: Faces, list: Vec<Tile>, past: History, w: f64, h: f64) needs { Cg, Cf } {
+pub fn paint(c: Ref, space: Ref, faces: Faces, ink: Ink, list: Vec<Tile>, past: History, w: f64, h: f64) needs { Cg, Cf } {
     // A small Dock makes a small strip, but text must stay readable.
     let k = std.num.clamp(h / PLATE_H, 0.72, 1.3)
     let (vw, vh) = (w / k, h / k)
@@ -164,7 +176,7 @@ pub fn paint(c: Ref, space: Ref, faces: Faces, list: Vec<Tile>, past: History, w
     let n = fitting(vw, list.len())
     let each = (vw - PAD) / n.to_f64()
     for i in 0..n {
-        vessel(c, space, faces, list[i], past.rows[i], Rect { x: PAD + each * i.to_f64(), y: PAD, w: each - PAD, h: vh - PAD * 2.0 })
+        vessel(c, space, faces, ink, list[i], past.rows[i], Rect { x: PAD + each * i.to_f64(), y: PAD, w: each - PAD, h: vh - PAD * 2.0 })
     }
     Cg.restore(c)
 }
@@ -172,14 +184,14 @@ pub fn paint(c: Ref, space: Ref, faces: Faces, list: Vec<Tile>, past: History, w
 /// How many tiles fit side by side.
 pub fn fitting(w: f64, count: u64) -> u64 { std.num.clamp(((w - PAD) / TILE_MIN).to_u64(), 1, count) }
 
-priv fn vessel(c: Ref, space: Ref, faces: Faces, t: Tile, row: Vec<f64>, r: Rect) needs { Cg, Cf } {
+priv fn vessel(c: Ref, space: Ref, faces: Faces, ink: Ink, t: Tile, row: Vec<f64>, r: Rect) needs { Cg, Cf } {
     Cg.save(c)
     shape(c, r, 18.0)
     Cg.clip(c)
     color(c, GLASS, 1.0)
     shape(c, r, 18.0)
     Cg.fill(c)
-    if t.vials.is_empty() { blood(c, space, t, levels(t, row), r) } else { vials(c, space, t.vials, r) }
+    if t.vials.is_empty() { blood(c, space, ink, t, levels(t, row), r) } else { vials(c, space, ink, t.vials, r) }
     // Light from above on the glass.
     let shine = Cg.gradient(space, [1.0, 1.0, 1.0, 0.1, 1.0, 1.0, 1.0, 0.0], [0.0, 1.0], 2)
     Cg.pour(c, shine, Point { x: r.x, y: r.y + r.h }, Point { x: r.x, y: r.y + r.h * 0.55 }, 0)
@@ -195,7 +207,7 @@ priv fn vessel(c: Ref, space: Ref, faces: Faces, t: Tile, row: Vec<f64>, r: Rect
 }
 
 /// Fills `r` with blood whose surface follows `levels`. New samples enter on the right.
-priv fn blood(c: Ref, space: Ref, t: Tile, levels: Vec<f64>, r: Rect) needs { Cg, Cf } {
+priv fn blood(c: Ref, space: Ref, ink: Ink, t: Tile, levels: Vec<f64>, r: Rect) needs { Cg, Cf } {
     if levels.is_empty() { return }
     let warm = heat(t.alarm, levels[levels.len() - 1])
     let peak = 0.0f64
@@ -205,11 +217,11 @@ priv fn blood(c: Ref, space: Ref, t: Tile, levels: Vec<f64>, r: Rect) needs { Cg
     Cg.line(c, r.x + r.w + 2.0, r.y - 2.0)
     Cg.line(c, r.x + r.w - r.w * (levels.len() - 1).to_f64() / (SPAN - 1).to_f64(), r.y - 2.0)
     Cg.clip(c)
-    pour(c, space, warm, r.y + peak * r.h, r)
+    pour(c, space, ink, warm, r.y + peak * r.h, r)
     Cg.restore(c)
     surface(c, levels, r)
     Cg.line_width(c, 1.5)
-    let (red, green, blue) = mix(0xb8405a, 0xff7a6e, warm)
+    let (red, green, blue) = mix(ink.edge.0, ink.edge.1, warm)
     Cg.stroke_color(c, red, green, blue, 0.95)
     Cg.stroke(c)
 }
@@ -233,9 +245,9 @@ priv fn surface(c: Ref, levels: Vec<f64>, r: Rect) needs { Cg } {
 }
 
 /// Pours blood into the current clip, from `top` down. `warm` turns it from venous to arterial.
-priv fn pour(c: Ref, space: Ref, warm: f64, top: f64, r: Rect) needs { Cg, Cf } {
-    let (r1, g1, b1) = mix(0x7c1f36, 0xe8182f, warm)
-    let (r2, g2, b2) = mix(0x35070f, 0x6a0612, warm)
+priv fn pour(c: Ref, space: Ref, ink: Ink, warm: f64, top: f64, r: Rect) needs { Cg, Cf } {
+    let (r1, g1, b1) = mix(ink.top.0, ink.top.1, warm)
+    let (r2, g2, b2) = mix(ink.deep.0, ink.deep.1, warm)
     let g = Cg.gradient(space, [r1, g1, b1, 1.0, r2, g2, b2, 1.0], [0.0, 1.0], 2)
     // Before and after the two ends, the end colors go on.
     Cg.pour(c, g, Point { x: r.x, y: std.num.max(top, r.y + 8.0) }, Point { x: r.x, y: r.y }, 3)
@@ -243,7 +255,7 @@ priv fn pour(c: Ref, space: Ref, warm: f64, top: f64, r: Rect) needs { Cg, Cf } 
 }
 
 /// One thin vial for each core.
-priv fn vials(c: Ref, space: Ref, cores: Vec<f64>, r: Rect) needs { Cg, Cf } {
+priv fn vials(c: Ref, space: Ref, ink: Ink, cores: Vec<f64>, r: Rect) needs { Cg, Cf } {
     let n = cores.len().to_f64()
     let each = (r.w - 20.0) / n
     for i in 0..cores.len() {
@@ -257,7 +269,7 @@ priv fn vials(c: Ref, space: Ref, cores: Vec<f64>, r: Rect) needs { Cg, Cf } {
         Cg.fill(c)
         shape(c, Rect { h: vial.h * level, ..vial }, 0.0)
         Cg.clip(c)
-        pour(c, space, heat(false, level), vial.y + vial.h * level, vial)
+        pour(c, space, ink, heat(false, level), vial.y + vial.h * level, vial)
         Cg.restore(c)
     }
 }
