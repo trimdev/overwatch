@@ -35,6 +35,15 @@ test "CPU usage comes from the change of the counters, also when they wrap" {
     assert idle == 0.0 && started.len() == 1
 }
 
+test "the sensors of this Mac answer" {
+    provide { Mach, Io, Cf } {
+        let s = Sense.open()
+        s.sample()
+        assert s.now.cores.len() > 0 && s.now.memory > 0 && s.now.memory <= s.now.memory_total
+        for c in s.now.cores { assert c >= 0.0 && c <= 100.0 }
+    }
+}
+
 priv fn message(name: str, down: u64, up: u64) -> Vec<u8> {
     let m = Vec.filled<u8>(180, 0)
     m[0] = 180

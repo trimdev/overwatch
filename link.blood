@@ -127,7 +127,7 @@ priv fn Link.talk(mut l: Link) -> bool needs { Wire } {
 }
 
 /// The other end: one sample for each question, until the asker hangs up or falls silent.
-pub fn feed() needs { Mach, Io, Cf, std.Unsafe, Wire } {
+pub fn feed() needs { Mach, Io, Cf, Wire } {
     let s = Sense.open()
     // Rates need some time between two samples.
     let _ = Wire.sleep(500_000)

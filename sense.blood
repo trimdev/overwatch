@@ -10,6 +10,7 @@ pub extern service Mach {
     fn task() -> u32 = "task_self_trap"
     fn timebase(@ptr mut ratio: [u32]) -> i32 = "mach_timebase_info"
     fn cores(host: u32, flavor: i32, mut count: u32, mut info: u64, mut words: u32) -> i32 = "host_processor_info"
+    fn copy(task: u32, at: u64, bytes: u64, @ptr mut out: [u32], mut copied: u64) -> i32 = "vm_read_overwrite"
     fn free(task: u32, at: u64, bytes: u64) -> i32 = "vm_deallocate"
     fn memory(host: u32, flavor: i32, @ptr mut out: [u32], mut words: u32) -> i32 = "host_statistics64"
     fn pset(host: u32, mut set: u32) -> i32 = "processor_set_default"
@@ -111,7 +112,7 @@ pub struct Sense {
 }
 
 /// Opens the sensors and takes the first counters, so that the next sample has something to compare with.
-pub fn Sense.open() -> Sense needs { Mach, Io, Cf, std.Unsafe } {
+pub fn Sense.open() -> Sense needs { Mach, Io, Cf } {
     let s = Sense { host: Mach.host(), task: Mach.task() }
     let _ = Mach.pset(s.host, mut s.pset)
     let ratio: Vec<u32> = [1, 1]
@@ -132,7 +133,7 @@ pub fn Sense.open() -> Sense needs { Mach, Io, Cf, std.Unsafe } {
 
 /// Takes one sample. Processes and the many temperature sensors cost the most, so they are read
 /// every second and every fourth time, and never together.
-pub fn Sense.sample(mut s: Sense) needs { Mach, Io, Cf, std.Unsafe } {
+pub fn Sense.sample(mut s: Sense) needs { Mach, Io, Cf } {
     let at = std.perf.now_ns()
     let secs = std.num.max((at - s.at).to_f64() / 1.0e9, 0.001)
     s.at = at
@@ -155,14 +156,18 @@ priv fn sysctl_u64(name: std.ffi.CStr, at: u64) -> u64 needs { Mach } {
     std.bytes.load_u64_le(raw.view_of(), at)
 }
 
-priv fn Sense.cpu(mut s: Sense) needs { Mach, std.Unsafe } {
+priv fn Sense.cpu(mut s: Sense) needs { Mach } {
     let (count, words) = (0u32, 0u32)
     let info: u64 = 0
     if Mach.cores(s.host, 2, mut count, mut info, mut words) != 0 || info == 0 { return }
-    let now: Vec<u32> = []
-    let p = std.ffi.Ptr.from_raw<u32>(info)
-    for i in 0..words.to_u64() { now.push(p.read_at(i)) }
-    let _ = Mach.free(s.task, info, words.to_u64() * 4)
+    // The counters are in memory that the kernel gave us. It copies them out too, because it checks
+    // the address, and a wrong one is an error and not a crash.
+    let bytes = words.to_u64() * 4
+    let now = Vec.filled<u32>(words.to_u64(), 0)
+    let copied: u64 = 0
+    let failed = Mach.copy(s.task, info, bytes, mut now, mut copied)
+    let _ = Mach.free(s.task, info, bytes)
+    if failed != 0 || copied != bytes { return }
     let (user, system, cores) = usage(s.ticks, now)
     s.now.user = user
     s.now.system = system

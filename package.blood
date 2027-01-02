@@ -3,10 +3,13 @@ Package {
     name: "overwatch"
     version: "0.1.0"
     entry: "overwatch.main"
+    // The sensors, the window and the drawing are all macOS calls, and `std` has none of them.
+    // `blood build` refuses a call that is not on this list. None of them needs root.
     ffi: Ffi {
         symbols: [
             // Kernel, processes and sensors.
-            "mach_host_self", "task_self_trap", "mach_timebase_info", "host_processor_info", "vm_deallocate",
+            "mach_host_self", "task_self_trap", "mach_timebase_info", "host_processor_info", "vm_read_overwrite",
+            "vm_deallocate",
             "host_statistics64", "processor_set_default", "processor_set_statistics", "sysctl", "sysctlbyname",
             "getloadavg", "statfs", "proc_listallpids", "proc_pidinfo", "proc_name", "IO*", "CF*",
             // The other Mac.
@@ -25,7 +28,7 @@ Package {
             "setLayer:", "setWantsLayer:", "setContents:", "setContentsScale:", "setDisableActions:",
             "setAccessibilityElement:", "setAccessibilityRole:", "setAccessibilityLabel:", "addItem:", "separatorItem",
             "initWithTitle:action:keyEquivalent:", "sel_registerName", "setTarget:", "setTag:", "tag", "setState:",
-            "popUpMenuPositioningItem:atLocation:inView:", "count", "lastObject", "removeAllObjects",
+            "popUpMenuPositioningItem:atLocation:inView:", "lastObject", "removeAllObjects",
             "standardUserDefaults", "integerForKey:", "stringForKey:", "setInteger:forKey:", "mainAppService", "status",
             "registerAndReturnError:", "unregisterAndReturnError:", "openSystemSettingsLoginItems",
             "systemFontOfSize:weight:", "fontDescriptor", "fontDescriptorWithDesign:", "fontWithDescriptor:size:",

@@ -154,7 +154,7 @@ pub fn beside(place: i64, dock: Rect, screen: Rect, count: u64) -> Rect {
 }
 
 pub fn main() -> u8 {
-    provide { std.Unsafe, Mach, Cf, Io, Cg, Ns, Screen, Wire } {
+    provide { Mach, Cf, Io, Cg, Ns, Screen, Wire } {
         let pool = Ns.pool()
         // macOS reads `-feed 1` on the command line as a setting for this run.
         if Ns.load(Ns.defaults(Ns.class(c"NSUserDefaults")), cfstr("feed")) != 0 { feed(); return 0 }
@@ -179,7 +179,7 @@ pub fn main() -> u8 {
     }
 }
 
-fn start() -> App needs { Mach, Io, Cf, Cg, Ns, std.Unsafe } {
+fn start() -> App needs { Mach, Io, Cf, Cg, Ns } {
     let app = Ns.app(Ns.class(c"NSApplication"))
     let _ = Ns.policy(app, 1)
     Ns.set_appearance(app, Ns.appearance(Ns.class(c"NSAppearance"), cfstr("NSAppearanceNameDarkAqua")))
@@ -234,7 +234,7 @@ fn face(font: Ref) -> Ref needs { Cf, Ns } {
 
 /// Takes a sample for each strip and shows it. A strip that is covered, or on a screen that is
 /// asleep, gets none.
-fn App.tick(mut a: App) needs { Mach, Io, Cf, Cg, Ns, Screen, Wire, std.Unsafe } {
+fn App.tick(mut a: App) needs { Mach, Io, Cf, Cg, Ns, Screen, Wire } {
     for i in 0..a.strips.len() {
         let first = a.strips[i].frame.w == 0.0
         if !first && (Ns.occlusion(a.strips[i].win) & 2) == 0 { continue }
