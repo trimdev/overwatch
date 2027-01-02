@@ -8,7 +8,7 @@ It is written entirely in [Blood](https://github.com/anomalyco/blood), without a
 
 | Footprint | |
 |---|---|
-| Program size | 191 KB, plus the icon |
+| Program size | 174 KB, plus the icon |
 | Memory | 10 MB |
 | CPU | about 0.4% of one core, with a sample every 2 seconds |
 | While covered or asleep | no sampling and no drawing |
@@ -34,7 +34,7 @@ Measured on an M4 Mac mini with macOS 26.
 
 ## Build and run
 
-You need an Apple silicon Mac with macOS 15 or later, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), and Apple's command line tools (`xcode-select --install`).
+You need an Apple silicon Mac with macOS 15 or later, [Blood](https://github.com/anomalyco/blood/releases) (tested with 0.0.25 and 0.0.30), and Apple's command line tools (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/trimdev/overwatch.git
